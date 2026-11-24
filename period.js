@@ -144,12 +144,16 @@ function getRooms() {
   }).then(function (l) { cache.rooms = l; return l; });
 }
 // รายชื่อห้องเรียนของส่วนนี้ = ทะเบียนจากระบบเดิม + เลขประจำตัว/สถานะที่แอดมินกำหนด (ซิงก์อัตโนมัติเมื่อทะเบียนเดิมเปลี่ยน)
+function rosterSig(list) { // ลายเซ็นทะเบียน: เปลี่ยนเมื่อชื่อ/เลขที่/ห้อง/เลขประจำตัว/สถานะเปลี่ยน
+  var t = (list || []).map(function (s) { return [s.room, s.no, s.name, s.sid || '', s.status || ''].join('|'); }).join('\n'), h = 5381;
+  for (var i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0;
+  return (list || []).length + ':' + (h >>> 0).toString(36);
+}
 function syncStudents(force) {
   return Promise.all([db.doc('roster/all').get(), db.doc('p_students/_sync').get()]).then(function (v) {
     if (!v[0].exists) return;
-    var r = v[0].data(), at = r.updatedAt && r.updatedAt.toMillis ? r.updatedAt.toMillis() : 0;
-    var last = v[1].exists ? v[1].data().rosterAt || 0 : -1;
-    if (!force && at && last >= at) return;
+    var r = v[0].data(), sig = rosterSig(r.students); // เทียบจากเนื้อหาทะเบียน ไม่ใช้เวลาเครื่อง (กันนาฬิกาเครื่องคลาด)
+    if (!force && v[1].exists && v[1].data().rosterSig === sig) return;
     var rooms = {};
     (r.students || []).forEach(function (s) { var room = String(s.room || '').trim(); if (!room || !s.name) return; (rooms[room] = rooms[room] || []).push({no: String(s.no || '').trim(), name: String(s.name).trim(), sid: s.sid || '', status: s.status || ''}); });
     return Promise.all(Object.keys(rooms).map(function (room) { return db.doc('p_students/' + roomId(room)).get(); })).then(function (snaps) {
@@ -162,7 +166,7 @@ function syncStudents(force) {
         list.sort(byNo);
         batch.set(db.doc('p_students/' + roomId(room)), {room: room, students: list, syncedAt: FV.serverTimestamp()});
       });
-      batch.set(db.doc('p_students/_sync'), {rosterAt: at || Date.now()});
+      batch.set(db.doc('p_students/_sync'), {rosterSig: sig, at: FV.serverTimestamp()});
       return batch.commit();
     });
   });
@@ -955,14 +959,15 @@ var Admin = (function () {
     if (dup) return toast('เลขประจำตัว ' + dup.sid + ' ซ้ำกัน', 'err');
     loading(true);
     var keep = list.filter(function (x) { return !x.hidden; }).map(function (x) { return {no: String(x.no), name: x.name, room: room, sid: x.sid || '', status: x.status || 'ปกติ'}; });
+    var newSig = '';
     db.runTransaction(function (tx) { // ทะเบียนกลาง roster/all = รายชื่อเดียวกับหน้าเช็คเข้าแถว
       var ref = db.doc('roster/all');
       return tx.get(ref).then(function (r) {
         var all = (r.exists && r.data().students || []).filter(function (x) { return String(x.room || '').trim() !== room; }).concat(keep);
-        tx.set(ref, {students: all, updatedAt: FV.serverTimestamp()});
+        tx.set(ref, {students: all, updatedAt: FV.serverTimestamp()}); newSig = rosterSig(all);
       });
     }).then(function () { list.forEach(function (x) { delete x.extra; }); return db.doc('p_students/' + roomId(room)).set({room: room, students: list.slice().sort(byNo), syncedAt: FV.serverTimestamp()}); })
-    .then(function () { return db.doc('p_students/_sync').set({rosterAt: Date.now() + 5000}); }).then(function () { clearStu(room); loading(false); toast('บันทึกแล้ว ✓'); draw(); }).catch(fail);
+    .then(function () { return db.doc('p_students/_sync').set({rosterSig: newSig, at: FV.serverTimestamp()}); }).then(function () { clearStu(room); loading(false); toast('บันทึกแล้ว ✓'); draw(); }).catch(fail);
   }
   // วางได้ 3 แบบ: (1) เลขประจำตัวคอลัมน์เดียว เรียงตามเลขที่ (2) เลขที่ | เลขประจำตัว (3) เลขที่ | เลขประจำตัว | ชื่อ | สถานะ
   function importPaste() {
