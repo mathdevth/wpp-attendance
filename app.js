@@ -62,8 +62,8 @@ function wppStatsTime_(v,tz) {
   return ('0'+m[1]).slice(-2)+':'+m[2]+':'+(m[3]||'00');
 }
 function wppStatsAggregate_(values, roster, f, tz) {
-  var statuses=['มา','สาย','ขาด','ลากิจ','ลาป่วย','กิจกรรม','พักการเรียน'];
-  function blank() { return {counts:[0,0,0,0,0,0,0],total:0,rate:null}; }
+  var statuses=['มา','สาย','ขาด','ลากิจ','ลาป่วย','กิจกรรม','พักการเรียน','โดด'];
+  function blank() { return {counts:[0,0,0,0,0,0,0,0],total:0,rate:null}; }
   function key(parts) { return JSON.stringify(parts); }
   var latest=new Map(), matched=0, duplicates=0, invalidDates=0, invalidRows=0, missingTimes=0;
   var allRooms=new Set(roster.map(function(r){return r.room;}));
@@ -124,14 +124,14 @@ function wppStatsAggregate_(values, roster, f, tz) {
     generatedAt:Utilities.formatDate(new Date(),tz,'yyyy-MM-dd HH:mm:ss'),timezone:tz};
 }
 function wppDailyAggregate_(rows,roster,f,tz) {
-  var statuses=['มา','สาย','ขาด','ลากิจ','ลาป่วย','กิจกรรม','พักการเรียน'];
+  var statuses=['มา','สาย','ขาด','ลากิจ','ลาป่วย','กิจกรรม','พักการเรียน','โดด'];
   var rooms=new Map(),people=new Map(),latest=new Map(),duplicates=0,invalidIdentities=0;
   function key(room,no,name){return JSON.stringify([room,no,name]);}
   roster.forEach(function(p){
     if(f.room&&p.room!==f.room)return;
     var k=key(p.room,p.no,p.name);if(people.has(k))return;
     people.set(k,p);
-    if(!rooms.has(p.room))rooms.set(p.room,{room:p.room,total:0,checked:0,missing:0,counts:[0,0,0,0,0,0,0],state:'none'});
+    if(!rooms.has(p.room))rooms.set(p.room,{room:p.room,total:0,checked:0,missing:0,counts:[0,0,0,0,0,0,0,0],state:'none'});
     rooms.get(p.room).total++;
   });
   rows.forEach(function(r){
@@ -147,7 +147,7 @@ function wppDailyAggregate_(rows,roster,f,tz) {
     var k=key(room,no,name);if(latest.has(k))duplicates++;
     latest.set(k,{room:room,status:wppStatsText_(r[6])});
   });
-  var counts=[0,0,0,0,0,0,0],unmatched=0,invalidStatuses=0,extraRooms=new Set();
+  var counts=[0,0,0,0,0,0,0,0],unmatched=0,invalidStatuses=0,extraRooms=new Set();
   latest.forEach(function(r,k){
     if(!people.has(k)){unmatched++;extraRooms.add(r.room);return;}
     var i=statuses.indexOf(r.status);if(i<0){invalidStatuses++;return;}
@@ -168,7 +168,7 @@ var WPPData = (function () {
   if (!cfg.FIREBASE || !cfg.FIREBASE.apiKey) throw new Error('ยังไม่ได้ใส่ FIREBASE ใน config.js');
   firebase.initializeApp(cfg.FIREBASE);
   var auth = firebase.auth(), db = firebase.firestore(), FV = firebase.firestore.FieldValue;
-  var STATUSES = ['มา', 'สาย', 'ขาด', 'ลากิจ', 'ลาป่วย', 'กิจกรรม', 'พักการเรียน'];
+  var STATUSES = ['มา', 'สาย', 'ขาด', 'ลากิจ', 'ลาป่วย', 'กิจกรรม', 'พักการเรียน', 'โดด'];
   // สถานะนักเรียนที่ไม่ต้องเช็คชื่อ (ตั้งในหน้าบันทึกเวลาเรียน → ผู้ดูแลระบบ → นักเรียน) — ทะเบียนเดียวกันทั้ง 2 ระบบ
   var WPP_LOCK = ['ขาดเรียนนาน', 'พักการเรียน', 'ลาออก', 'ไม่มีตัวตน'];
   var me = null, rosterCache = null, metaCache = null;

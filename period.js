@@ -25,7 +25,7 @@ var CFG = window.WPP_CONFIG || {};
 var LEADER_DOMAIN = 'wpp-leader.app';
 var TZ = 'Asia/Bangkok';
 var ST_CLASS = ['มา', 'สาย', 'ขาด', 'โดด', 'ลาป่วย', 'ลากิจ', 'กิจกรรม'];
-var ST_LEADER = ['มา', 'สาย', 'ขาด', 'ลาป่วย', 'ลากิจ', 'กิจกรรม'];
+var ST_LEADER = ['มา', 'สาย', 'ขาด', 'โดด', 'ลาป่วย', 'ลากิจ', 'กิจกรรม'];
 var LOCK = ['ขาดเรียนนาน', 'พักการเรียน', 'ลาออก', 'ไม่มีตัวตน'];
 var STUDENT_STATUS = ['ปกติ'].concat(LOCK);
 var ABSENT = ['ขาด', 'โดด'];
@@ -399,7 +399,9 @@ var Teach = (function () {
   function defaults(log) {
     var rooms = st.mode === 'room' && !st.extra.length ? [st.room] : Object.keys(st.students.reduce(function (o, x) { o[x._room] = 1; return o; }, {}));
     return Promise.all(rooms.map(function (r) { return Promise.all([getDaily(st.date, r).catch(function () { return null; }), getLineup(st.date, r)]); })).then(function (v) {
-      var map = {}, src = {};
+      var map = {}, src = {}, morn = {};
+      v.forEach(function (x) { var m = x[0] && x[0].morning ? x[0].morning : x[1]; if (m) Object.keys(m).forEach(function (k) { morn[k] = m[k]; }); });
+      st.morn = morn; // ผลเข้าแถวเช้า (ใช้ตรวจ "โดดหลังเข้าแถว" ตอนบันทึก)
       if (log) { (log.records || []).forEach(function (r) { map[skey(r)] = r.status; }); return {map: map, src: 'saved'}; }
       v.forEach(function (x) {
         var daily = x[0], lineup = x[1], m = daily && daily.morning ? daily.morning : lineup;
@@ -465,7 +467,9 @@ var Teach = (function () {
     else Object.assign(base, {by: 'teacher', confirmed: true, leaderName: prev.leaderName || null, leaderSid: prev.leaderSid || null});
     if (L() && st.sel.some(function (p) { return st.logged[p] && st.logged[p].confirmed !== false; })) return toast('มีคาบที่ครูยืนยันแล้ว แก้ไขไม่ได้', 'err');
     if (L() && !(st.help || {})[code]) return toast('วิชา ' + code + ' ครูผู้สอนบันทึกเอง', 'err');
-    var rows = readRows(st.students, 'ts'), batch = db.batch();
+    var rows = readRows(st.students, 'ts'), batch = db.batch(), skipN = 0;
+    rows.forEach(function (r) { var m = (st.morn || {})[skey(r)]; if (r.status === 'ขาด' && (m === 'มา' || m === 'สาย')) { r.status = 'โดด'; skipN++; } }); // มาเข้าแถวเช้าแล้วไม่เข้าเรียน = โดด
+    if (skipN) toast('ปรับ ' + skipN + ' คนจาก "ขาด" เป็น "โดด" เพราะมาเข้าแถวเช้าแล้ว', 'info');
     if (st.mode === 'room' && !st.extra.length) {
       st.sel.forEach(function (p) { batch.set(db.doc('p_class/' + st.date + '_' + roomId(st.room) + '_' + p), Object.assign({}, base, {room: st.room, roomId: roomId(st.room), records: rows, period: p})); });
     } else if (st.mode === 'room') {

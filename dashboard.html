@@ -164,15 +164,16 @@ function render() {
   $('dHol').innerHTML = hol ? '<div class="note info">📅 <b>' + esc(hol) + '</b> — วันหยุด/งดเรียน</div>' : weekend ? '<div class="note info">วัน' + TH_D[d] + ' — ไม่มีการเรียนการสอน</div>' : '';
   var rooms = R.rooms, per = {}, T = {come: 0, total: 0, checked: 0, logged: 0, expected: 0, pend: 0, absPeople: {}, absSlots: 0, area: 0, hr: 0};
   rooms.forEach(function (r) { per[r] = {come: 0, total: 0, lineup: false, logged: 0, expected: 0, pend: 0, abs: {}, area: {}}; });
+  var morn = {};
   V.lineup.forEach(function (a) {
     if (a.period !== 'เช้า' || !per[a.room]) return; var p = per[a.room]; p.lineup = true;
-    (a.records || []).forEach(function (r) { if (LOCK.indexOf(r.status) >= 0 || r.status === 'พักการเรียน') return; p.total++; if (r.status === 'มา' || r.status === 'สาย') p.come++; });
+    (a.records || []).forEach(function (r) { morn[a.room + '|' + r.no + '|' + r.name] = r.status; if (LOCK.indexOf(r.status) >= 0 || r.status === 'พักการเรียน') return; p.total++; if (r.status === 'มา' || r.status === 'สาย') p.come++; });
   });
   var seen = {};
   V.logs.forEach(function (l) {
     var p = per[l.room]; if (!p) return;
     var k = l.room + '|' + l.period; if (!seen[k]) { seen[k] = 1; p.logged++; if (l.confirmed === false) p.pend++; }
-    (l.records || []).forEach(function (r) { if (ABSENT.indexOf(r.status) < 0) return; var key = r.no + '. ' + r.name; (p.abs[key] = p.abs[key] || []).push(l.period === 'HR' ? 'HR' : 'ค.' + l.period); });
+    (l.records || []).forEach(function (r) { if (ABSENT.indexOf(r.status) < 0) return; var key = r.no + '. ' + r.name, ms = morn[l.room + '|' + r.no + '|' + r.name]; if (ms === 'มา' || ms === 'สาย') { p.skip = p.skip || {}; p.skip[key] = 1; } (p.abs[key] = p.abs[key] || []).push(l.period === 'HR' ? 'HR' : 'ค.' + l.period); });
   });
   rooms.forEach(function (r) {
     var tt = R.tt[r] || {}, p = per[r];
@@ -182,7 +183,7 @@ function render() {
   V.area.forEach(function (a) { var p = per[a.room]; if (!p) return; var ph = a.photos || {}; ['area', 'toilet', 'room', 'hr'].forEach(function (k) { if ((ph[k] || []).length) p.area[k] = 1; }); if (a.hr && (a.hr.topics || []).length) p.area.hr = 1; });
   rooms.forEach(function (r) {
     var p = per[r]; T.come += p.come; T.total += p.total; if (p.lineup) T.checked++; T.logged += p.logged; T.expected += p.expected; T.pend += p.pend;
-    Object.keys(p.abs).forEach(function (k) { T.absPeople[r + k] = 1; T.absSlots += p.abs[k].length; });
+    Object.keys(p.abs).forEach(function (k) { T.absPeople[r + k] = 1; T.absSlots += p.abs[k].length; if ((p.skip || {})[k]) T.skipN = (T.skipN || 0) + 1; });
     if (p.area.area || p.area.room || p.area.toilet) T.area++; if (p.area.hr) T.hr++;
   });
   V.T = T; V.per = per;
@@ -191,7 +192,7 @@ function render() {
   $('kpis').innerHTML =
     k('var(--c1)', '🌅', lp == null ? '—' : lp + '%', 'มาเข้าแถวตอนเช้า', T.come + '/' + T.total + ' คน · เช็คแล้ว ' + T.checked + '/' + N + ' ห้อง', lp) +
     k('var(--c2)', '📚', cp == null ? '—' : cp + '%', 'ครูบันทึกเวลาเรียนรายคาบ', T.logged + '/' + T.expected + ' คาบ' + (T.pend ? ' · ⏳ รอยืนยัน ' + T.pend : ''), cp) +
-    k('var(--bad)', '🚫', Object.keys(T.absPeople).length, 'นักเรียนขาด/โดดเรียนวันนี้', 'รวม ' + T.absSlots + ' คน-คาบ', null) +
+    k('var(--bad)', '🚫', Object.keys(T.absPeople).length, 'นักเรียนขาด/โดดเรียนวันนี้', 'รวม ' + T.absSlots + ' คน-คาบ · 🏃 มาเข้าแถวแต่ไม่เข้าเรียน ' + (T.skipN || 0) + ' คน', null) +
     k('var(--c3)', '🧹', T.area + '/' + N, 'ห้องส่งงานเขตพื้นที่', 'โฮมรูมบันทึกแล้ว ' + T.hr + '/' + N + ' ห้อง', pct(T.area, N));
   // กราฟแนวโน้ม
   var byDay = {};
@@ -207,7 +208,7 @@ function render() {
         '<td>' + (p.lineup ? '<span class="' + (lpv >= 90 ? 'y' : lpv >= 80 ? 'w' : 'r') + '">' + lpv + '%</span><div class="muted" style="font-size:11.5px">' + p.come + '/' + p.total + '</div>' : '<span class="n">ยังไม่เช็ค</span>') + '</td>' +
         '<td>' + (p.expected ? '<span class="' + (p.logged >= p.expected ? 'y' : p.logged ? 'w' : 'r') + '">' + p.logged + '/' + p.expected + '</span>' + (p.pend ? '<div style="font-size:11.5px">⏳ ' + p.pend + '</div>' : '') : '<span class="n">–</span>') + '</td>' +
         '<td>' + tick(p.area.hr) + '</td><td>' + tick(p.area.area) + '</td><td>' + tick(p.area.toilet) + '</td><td>' + tick(p.area.room) + '</td>' +
-        '<td class="l abs">' + (abs.length ? abs.map(function (n) { return esc(n) + ' <span class="tag bad">' + p.abs[n].join(', ') + '</span>'; }).join('<br>') : '<span class="n">—</span>') + '</td></tr>';
+        '<td class="l abs">' + (abs.length ? abs.map(function (n) { return esc(n) + ((p.skip || {})[n] ? ' <span class="tag warn">🏃 มาเข้าแถว</span>' : '') + ' <span class="tag bad">' + p.abs[n].join(', ') + '</span>'; }).join('<br>') : '<span class="n">—</span>') + '</td></tr>';
     }).join('') + '</tbody></table>';
   $('tblNote').textContent = thDate(D);
 }
@@ -241,8 +242,8 @@ $('dCopy').onclick = function () {
     '🌅 เข้าแถว: ' + (T.total ? pct(T.come, T.total) + '% (' + T.come + '/' + T.total + ' คน)' : '—') + ' · เช็คแล้ว ' + T.checked + '/' + N + ' ห้อง',
     '📚 บันทึกรายคาบ: ' + T.logged + '/' + T.expected + ' คาบ' + (T.pend ? ' (รอครูยืนยัน ' + T.pend + ')' : ''),
     '🧹 งานเขตพื้นที่: ' + T.area + '/' + N + ' ห้อง · 🏠 โฮมรูม ' + T.hr + '/' + N + ' ห้อง',
-    '🚫 ขาด/โดดเรียน: ' + Object.keys(T.absPeople).length + ' คน (' + T.absSlots + ' คน-คาบ)'];
-  R.rooms.forEach(function (r) { var a = V.per[r].abs, ks = Object.keys(a); if (ks.length) lines.push('▪️ ' + r + ': ' + ks.map(function (k) { return k.replace(/^\d+\.\s*/, '') + ' (' + a[k].join(',') + ')'; }).join(', ')); });
+    '🚫 ขาด/โดดเรียน: ' + Object.keys(T.absPeople).length + ' คน (' + T.absSlots + ' คน-คาบ)' + (T.skipN ? ' · 🏃 มาเข้าแถวแต่ไม่เข้าเรียน ' + T.skipN + ' คน' : '')];
+  R.rooms.forEach(function (r) { var a = V.per[r].abs, ks = Object.keys(a); if (ks.length) lines.push('▪️ ' + r + ': ' + ks.map(function (k) { return k.replace(/^\d+\.\s*/, '') + ((V.per[r].skip || {})[k] ? '🏃' : '') + ' (' + a[k].join(',') + ')'; }).join(', ')); });
   var miss = R.rooms.filter(function (r) { return !V.per[r].lineup; }); if (miss.length && !hol) lines.push('⚠️ ยังไม่เช็คเข้าแถว: ' + miss.join(', '));
   if (V.risk) lines.push('🎯 กลุ่มเสี่ยงทั้งเทอม: ' + V.risk.ppl + ' คน · มส. ' + (V.risk.cnt['หมดสิทธิ์สอบ (มส.)'] || 0) + ' รายการ');
   var text = lines.filter(Boolean).join('\n');
