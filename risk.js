@@ -53,7 +53,7 @@ var RiskCare = {
       '<button class="btn pri" style="width:100%;margin-top:10px" id="cSave">💾 บันทึกการช่วยเหลือ</button>' +
       (hist.length ? '<h3 style="font-size:14px;margin:16px 0 6px">ประวัติการช่วยเหลือ (' + hist.length + ')</h3>' + hist.map(function (c) {
         return '<div class="stu"><span class="nm"><b>' + thDate(c.date) + ' · ' + esc(c.method) + '</b><small>' + esc(c.code || 'ทุกวิชา') + (c.note ? ' · ' + esc(c.note) : '') + ' · โดย ' + esc(c.byName || '') + '</small></span>' +
-          (c.by === me.email || me.role === 'admin' ? '<button class="btn sm" type="button" onclick="RiskCare.del(\'' + esc(c._id) + '\',' + i + ')">ลบ</button>' : '') + '</div>';
+          (c.by === me.email || me.role === 'admin' ? '<button class="btn sm" type="button" onclick="RiskCare.del(\'' + String(c._id).replace(/[^A-Za-z0-9_-]/g, '') + '\',' + i + ')">ลบ</button>' : '') + '</div>';
       }).join('') : ''));
     $('cMeth').querySelectorAll('.chip').forEach(function (b) { b.onclick = function () { $('cMeth').querySelectorAll('.chip').forEach(function (z) { z.classList.toggle('on', z === b); }); }; });
     $('cSave').onclick = function () {

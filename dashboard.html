@@ -133,6 +133,7 @@ auth.onAuthStateChanged(function (u) {
       db.doc('p_settings/rooms').get().then(function (x) { R.rooms = x.exists && (x.data().list || []).length ? x.data().list : DEFAULT_ROOMS; }).catch(function () { R.rooms = DEFAULT_ROOMS; }),
       db.doc('roster/all').get().then(function (x) { R.roster = x.exists ? x.data().students || [] : []; }),
       db.collection('p_timetable').get().then(function (q) { R.tt = {}; q.forEach(function (d) { R.tt[d.data().room || d.id] = d.data().slots || {}; }); }).catch(function () { R.tt = {}; }),
+      db.collection('p_groups').get().then(function (q) { R.groups = []; q.forEach(function (d) { R.groups.push(Object.assign({id: d.id}, d.data())); }); }).catch(function () { R.groups = []; }),
       db.doc('p_settings/holidays').get().then(function (x) { R.hol = x.exists ? x.data().days || {} : {}; }).catch(function () { R.hol = {}; }),
       db.doc('settings/term').get().then(function (x) { R.term = x.exists ? x.data() : {}; }).catch(function () { R.term = {}; })
     ]);
@@ -173,11 +174,17 @@ function render() {
   V.logs.forEach(function (l) {
     var p = per[l.room]; if (!p) return;
     var k = l.room + '|' + l.period; if (!seen[k]) { seen[k] = 1; p.logged++; if (l.confirmed === false) p.pend++; }
-    (l.records || []).forEach(function (r) { if (ABSENT.indexOf(r.status) < 0) return; var key = r.no + '. ' + r.name, ms = morn[l.room + '|' + r.no + '|' + r.name]; if (ms === 'มา' || ms === 'สาย') { p.skip = p.skip || {}; p.skip[key] = 1; } (p.abs[key] = p.abs[key] || []).push(l.period === 'HR' ? 'HR' : 'ค.' + l.period); });
+    (l.records || []).forEach(function (r) { if (ABSENT.indexOf(r.status) < 0) return; var key = r.no + '. ' + r.name, ms = morn[l.room + '|' + r.no + '|' + r.name]; if (ms === 'มา' || ms === 'สาย') { p.skip = p.skip || {}; p.skip[key] = 1; } (p.abs[key] = p.abs[key] || []).push(l.period === 'HR' ? 'HR' : 'ค.' + String(l.period).replace(/[^0-9]/g, '')); });
   });
   rooms.forEach(function (r) {
     var tt = R.tt[r] || {}, p = per[r];
     if (!hol && !weekend) Object.keys(tt).forEach(function (k) { if (+k.split('-')[0] === d) p.expected++; });
+    // วิชาเลือก/ชุมนุม: คาบนั้นถือว่าครบเมื่อทุกกลุ่มที่มีนักเรียนห้องนี้บันทึกแล้ว
+    var need = {}; if (!hol && !weekend) (R.groups || []).forEach(function (g) { if ((g.members || []).some(function (m) { return m.room === r; })) (g.slots || []).forEach(function (k) { if (+k.split('-')[0] === d) (need[k.split('-')[1]] = need[k.split('-')[1]] || []).push(g.id); }); });
+    Object.keys(need).forEach(function (per) {
+      if (!tt[d + '-' + per]) p.expected++;
+      if (seen[r + '|' + per] && !need[per].every(function (id) { return V.logs.some(function (l) { return l.group === id && l.room === r && l.period === per; }); })) p.logged--;
+    });
     if (p.expected < p.logged) p.expected = p.logged;
   });
   V.area.forEach(function (a) { var p = per[a.room]; if (!p) return; var ph = a.photos || {}; ['area', 'toilet', 'room', 'hr'].forEach(function (k) { if ((ph[k] || []).length) p.area[k] = 1; }); if (a.hr && (a.hr.topics || []).length) p.area.hr = 1; });

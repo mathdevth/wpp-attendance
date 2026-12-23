@@ -50,7 +50,7 @@ function thDate(d) { if (!d) return '—'; var a = d.split('-'); return (+a[2]) 
 function roomId(room) { return String(room).trim().replace(/[\/\s]+/g, '-'); }
 function skey(s) { return String(s.no).trim() + '|' + String(s.name).trim(); }
 function dow(date) { return new Date(date + 'T00:00:00Z').getUTCDay(); }
-function pLabel(p) { return p === 'HR' ? 'โฮมรูม' : p === 'HOME' ? HOME_LABEL : 'คาบ ' + p; }
+function pLabel(p) { return p === 'HR' ? 'โฮมรูม' : p === 'HOME' ? HOME_LABEL : 'คาบ ' + esc(p); }
 function pShort(p) { return p === 'HR' ? 'HR' : p === 'HOME' ? 'กลับ' : p; }
 function level(room) { var m = /ม\.?\s*(\d)/.exec(room); return m ? 'ม.' + m[1] : room; }
 function cmpTh(a, b) { return String(a).localeCompare(String(b), 'th', {numeric: true}); }
@@ -66,7 +66,7 @@ function openModal(html) { $('modalBox').innerHTML = html + '<div class="row" st
 function closeModal() { $('modal').hidden = true; }
 $('modal').addEventListener('click', function (e) { if (e.target === $('modal')) closeModal(); });
 function statusOptions(list, cur) { return list.map(function (s) { return '<option' + (s === cur ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join(''); }
-function stClass(s) { return LOCK.indexOf(s) >= 0 ? 'st-lock' : 'st-' + s; }
+function stClass(s) { return LOCK.indexOf(s) >= 0 ? 'st-lock' : 'st-' + String(s).replace(/[^\u0E00-\u0E7FA-Za-z0-9_-]/g, ''); }
 
 // ---------- ภาคเรียน ----------
 var termCfg = null;
@@ -904,7 +904,7 @@ var Admin = (function () {
   function issue(i) {
     var L = Admin._ld, room = L.rooms[i], sid = $('ld' + i).value, s = L.stu[i].find(function (x) { return x.sid === sid; });
     if (!s) return toast('เลือกนักเรียนก่อน', 'err');
-    var pin = String(Math.floor(100000 + Math.random() * 900000)), email = 's' + sid.replace(/\W/g, '') + '.' + Date.now().toString(36) + '@' + LEADER_DOMAIN, old = L.by[roomId(room)];
+    var pin = String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000), email = 's' + sid.replace(/\W/g, '') + '.' + Date.now().toString(36) + '@' + LEADER_DOMAIN, old = L.by[roomId(room)];
     loading(true, 'กำลังสร้างบัญชีหัวหน้าห้อง…');
     secondaryAuth().then(function (a) { return a.createUserWithEmailAndPassword(email, pin).then(function () { return a.signOut(); }); }).then(function () {
       var batch = db.batch();
@@ -1030,7 +1030,7 @@ var Admin = (function () {
             '<button class="btn sm" onclick="Admin.editGroup(\'' + g.id + '\')">✎ แก้ไข</button><button class="btn sm danger" onclick="Admin.delGroup(\'' + g.id + '\')">🗑</button></div>';
         }).join('') : '<div class="note info">ยังไม่มีกลุ่มเรียน</div>') +
         '<div class="row" style="margin-top:12px"><button class="btn pri" style="flex:1" onclick="Admin.editGroup(\'\')">＋ สร้างกลุ่มใหม่</button></div></div>' +
-        '<div class="card"><h2>นำเข้าจากไฟล์ Excel</h2><p class="muted">1 ชีต = 1 กลุ่ม (ชื่อชีต = ชื่อกลุ่ม) · คอลัมน์: <b>เลขที่ | เลขประจำตัว | ชื่อ–นามสกุล | ห้อง</b><br>ถ้ามีชีตชื่อ <b>"รายวิชา"</b> (กลุ่ม | รหัสวิชา | ชื่อวิชา | ครูผู้สอน) ระบบจะใส่รหัสวิชาและครูให้ด้วย · กลุ่มชื่อเดิมจะถูกอัปเดต (คาบเรียนเดิมยังอยู่)</p><input type="file" id="gFile" accept=".xlsx,.xls"><div id="gPrev"></div></div>';
+        '<div class="card"><h2>นำเข้าจากไฟล์ Excel</h2><p class="muted">1 ชีต = 1 กลุ่ม (ชื่อชีต = ชื่อกลุ่ม) · คอลัมน์: <b>เลขที่ | เลขประจำตัว | ชื่อ–นามสกุล | ห้อง</b><br>ถ้ามีชีตชื่อ <b>"รายวิชา"</b> (กลุ่ม | รหัสวิชา | ชื่อวิชา | ครูผู้สอน | คาบ เช่น อังคาร 8) ระบบจะใส่รหัสวิชาและครูให้ด้วย · กลุ่มชื่อเดิมจะถูกอัปเดต (คาบเรียนเดิมยังอยู่)</p><input type="file" id="gFile" accept=".xlsx,.xls"><div id="gPrev"></div></div>';
       $('gFile').onchange = function () { importGroupsFile(this.files[0]); };
     }).catch(fail);
   }
@@ -1045,6 +1045,13 @@ var Admin = (function () {
     return function (q) { q = normName(q); if (!q) return null; var lo = q.toLowerCase();
       return ts.find(function (t) { return t.email === lo; }) || ts.find(function (t) { return t.name === q; }) || ts.find(function (t) { return t.name && bare(t.name) === bare(q); }) || null; };
   }
+  function parseSlots(t) { // "อังคาร 8, ศุกร์ 7" หรือ "2-8" → ['2-8','5-7']
+    var out = []; String(t || '').split(/[,;\n]+/).forEach(function (x) {
+      var m = /^(?:วัน)?\s*([^\s\d-]+|[1-5])[\s-]*(?:คาบ(?:ที่)?)?\s*(HR|\d{1,2})$/.exec(x.trim()); if (!m) return;
+      var d = +m[1] || [1, 2, 3, 4, 5].find(function (i) { return String(DAYS[i]).indexOf(m[1].replace(/ฯ$/, '')) === 0 || m[1].indexOf(DAYS[i]) === 0; });
+      if (d && PERIODS.indexOf(m[2]) >= 0 && out.indexOf(d + '-' + m[2]) < 0) out.push(d + '-' + m[2]);
+    }); return out;
+  }
   function importGroupsFile(file) {
     if (!file) return; loading(true, 'กำลังอ่านไฟล์…');
     Promise.all([loadXlsx(), allStudents(), getGroups(true), db.collection('teachers').get(), getSubjects()]).then(function (v) {
@@ -1055,7 +1062,7 @@ var Admin = (function () {
         if (metaSheet) XLSX.utils.sheet_to_json(wb.Sheets[metaSheet], {header: 1, raw: false, defval: ''}).forEach(function (r) {
           var c = r.map(function (x) { return String(x).trim(); }); if (!c[0] || /^(กลุ่ม|ชื่อกลุ่ม|ชีต)/.test(c[0]) || /^คำอธิบาย|^หมายเหตุ/.test(c[0])) return;
           var tnames = String(c[3] || '').split(/\s*[,\/\n]\s*/).filter(Boolean);
-          meta[c[0]] = {code: c[1] || '', subject: c[2] || subj[c[1]] || '', teachers: tnames.map(function (n) { var t = findT(n); return t ? t.email : null; }).filter(Boolean), missT: tnames.filter(function (n) { return !findT(n); })};
+          meta[c[0]] = {code: c[1] || '', subject: c[2] || subj[c[1]] || '', teachers: tnames.map(function (n) { var t = findT(n); return t ? t.email : null; }).filter(Boolean), missT: tnames.filter(function (n) { return !findT(n); }), slots: parseSlots(c[4])};
         });
         wb.SheetNames.forEach(function (sn) {
           if (sn === metaSheet) return;
@@ -1067,7 +1074,7 @@ var Admin = (function () {
         if (!plan.length) return toast('ไม่พบรายชื่อในไฟล์', 'err');
         $('gPrev').innerHTML = '<div class="note info">' + plan.map(function (p) { var m = p.meta;
           return '<b>' + esc(p.name) + '</b> ' + (p.exist ? '(อัปเดตกลุ่มเดิม)' : '(กลุ่มใหม่)') + ': พบ ' + p.members.length + ' คน' +
-            (m ? ' · ' + esc(m.code) + ' · ครู ' + (m.teachers.length ? m.teachers.length + ' คน' : '-') + (m.missT.length ? ' · <span style="color:var(--bad)">ไม่พบครู: ' + esc(m.missT.join(', ')) + ' (เพิ่มครูในระบบเช็คเข้าแถวก่อน หรือเลือกภายหลัง)</span>' : '') : '') +
+            (m && m.slots.length ? ' · คาบ ' + m.slots.map(slotLabel).join(', ') : '') + (m ? ' · ' + esc(m.code) + ' · ครู ' + (m.teachers.length ? m.teachers.length + ' คน' : '-') + (m.missT.length ? ' · <span style="color:var(--bad)">ไม่พบครู: ' + esc(m.missT.join(', ')) + ' (เพิ่มครูในระบบเช็คเข้าแถวก่อน หรือเลือกภายหลัง)</span>' : '') : '') +
             (p.miss.length ? ' · <span style="color:var(--bad)">ไม่พบนักเรียน ' + p.miss.length + ' คน: ' + p.miss.map(function (m) { return esc((m.room || '') + ' ' + (m.name || m.sid)); }).join(', ') + '</span>' : ''); }).join('<br>') + '</div><button class="btn pri" style="width:100%" id="gDo">ยืนยันนำเข้า ' + plan.length + ' กลุ่ม</button>';
         $('gDo').onclick = function () {
           var batch = db.batch();
@@ -1075,7 +1082,7 @@ var Admin = (function () {
             var ref = p.exist ? db.doc('p_groups/' + p.exist.id) : db.collection('p_groups').doc(), m = p.meta || {};
             var data = {members: p.members, updatedAt: FV.serverTimestamp()};
             if (!p.exist) { data.name = p.name; data.code = ''; data.subject = p.name; data.teachers = []; data.slots = []; }
-            if (m.code) data.code = m.code; if (m.subject) data.subject = m.subject; if (m.teachers && m.teachers.length) data.teachers = m.teachers;
+            if (m.code) data.code = m.code; if (m.subject) data.subject = m.subject; if (m.teachers && m.teachers.length) data.teachers = m.teachers; if (m.slots && m.slots.length) data.slots = m.slots;
             batch.set(ref, data, {merge: true});
           });
           loading(true); batch.commit().then(function () { loading(false); toast('นำเข้า ' + plan.length + ' กลุ่มแล้ว ✓ กด "แก้ไข" เพื่อกำหนดคาบเรียน'); groups(); }).catch(fail);
