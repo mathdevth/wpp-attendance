@@ -265,7 +265,7 @@ var Teach = (function () {
       var rooms = v[0], gs = v[1].slice().sort(function (a, b) { return ((b.teachers || []).indexOf(me.email) >= 0) - ((a.teachers || []).indexOf(me.email) >= 0) || cmpTh(a.name, b.name); });
       st.groups = gs;
       $('v-teach').innerHTML =
-        (L() ? '' : '<div id="tPend"></div>' + helpCard()) +
+        (L() ? '' : '<div id="tMiss"></div><div id="tPend"></div>' + helpCard()) +
         '<div class="card"><h2>📝 บันทึกการเข้าเรียนรายคาบ</h2>' +
         (L() ? '<div class="note info">หัวหน้าห้องบันทึกแทนครูได้ · <b>ครูประจำวิชาจะตรวจและกดยืนยัน</b> รายการที่ครูยืนยันแล้วจะแก้ไม่ได้</div>' : '') +
         (gs.length ? '<div class="seg" id="tMode"><button type="button" data-m="room">🏫 สอนทั้งห้อง</button><button type="button" data-m="group">📚 วิชาเลือก / กลุ่มเรียน</button></div>' : '') +
@@ -282,7 +282,7 @@ var Teach = (function () {
       $('tRoom').onchange = function () { st.room = this.value; st.extra = []; st.sel = []; refresh(); };
       $('tGroup').onchange = function () { st.gid = this.value; st.sel = []; refresh(); };
       if ($('tMode')) $('tMode').querySelectorAll('button').forEach(function (b) { b.onclick = function () { st.mode = b.dataset.m; st.sel = []; mode(); refresh(); }; });
-      mode(); refresh(); if (!L()) { drawPending(v[2]); if ($('tHelp')) $('tHelp').onchange = setHelp; }
+      mode(); refresh(); if (!L()) { drawPending(v[2]); if ($('tHelp')) $('tHelp').onchange = setHelp; showMissing(); }
     }).catch(fail);
   }
   // ---- สวิตช์: ครูให้หัวหน้าห้องช่วยบันทึกวิชาของตนเอง (ค่าเริ่มต้นปิด) ----
@@ -326,6 +326,67 @@ var Teach = (function () {
     var l = st.pend[i]; st.mode = 'room'; st.room = l.room; st.date = l.date; st.sel = [l.period];
     $('tDate').value = l.date; $('tTerm').value = termFor(l.date); $('tRoom').value = l.room; mode();
     var keep = st.sel.slice(); refresh(keep); window.scrollTo(0, $('tChips').offsetTop - 80);
+  }
+  // ---- ⏰ คาบค้างของฉัน: คาบตามตาราง/กลุ่มเรียน/โฮมรูมห้องที่ปรึกษา ของครูที่ล็อกอิน ย้อนหลัง 7 วัน ที่ยังไม่มีใครบันทึก ----
+  // อ่านเฉพาะเอกสารของคาบตัวเอง (ไม่ดึงทั้งโรงเรียน) + จำคาบที่บันทึกแล้วไว้ใน sessionStorage เพื่อประหยัดโควตา Firestore
+  var MISS_DAYS = 7, P_END = {HR: '08:30', 1: '09:20', 2: '10:10', 3: '11:10', 4: '12:00', 5: '13:00', 6: '13:50', 7: '14:40', 8: '15:30', 9: '16:20', 10: '17:10'};
+  function findMissing() {
+    return Promise.all([getAllTimetables(), db.doc('p_settings/advisors').get().catch(function () { return null; }), typeof Holidays !== 'undefined' ? Holidays.load() : null]).then(function (v) {
+      var tts = v[0], adv = v[1] && v[1].exists ? v[1].data().byRoom || {} : {}, codes = (st.help || {}).codes || [];
+      var mine = []; // {d, p, room|gid, code, name}
+      Object.keys(tts).forEach(function (room) { Object.keys(tts[room] || {}).forEach(function (k) {
+        var x = tts[room][k] || {}, a = k.split('-');
+        if (x.code === 'HR' ? (adv[roomId(room)] || []).indexOf(me.email) >= 0 : x.code && codes.indexOf(x.code) >= 0) mine.push({d: +a[0], p: a[1], room: room, code: x.code, name: x.name || ''});
+      }); });
+      (st.groups || []).forEach(function (g) { if ((g.teachers || []).indexOf(me.email) < 0 || !(g.members || []).length) return;
+        (g.slots || []).forEach(function (k) { var a = k.split('-'); mine.push({d: +a[0], p: a[1], gid: g.id, code: g.code || '', name: g.name}); }); });
+      if (!mine.length) return null;
+      var key = 'wppMissOk:' + me.email, ok = {}; try { ok = JSON.parse(sessionStorage.getItem(key)) || {}; } catch (e) { ok = {}; }
+      var t0 = today(), now = nowTime(), jobs = [], out = [];
+      for (var i = 0; i < MISS_DAYS; i++) {
+        var dt = new Date(t0 + 'T00:00:00Z'); dt.setUTCDate(dt.getUTCDate() - i); var date = dt.toISOString().slice(0, 10), w = dt.getUTCDay();
+        if (!DAYS[w] || (typeof Holidays !== 'undefined' && Holidays.name(date))) continue;
+        mine.forEach(function (m) {
+          if (m.d !== w || (date === t0 && now < (P_END[m.p] || '16:30'))) return; // วันนี้: นับเฉพาะคาบที่หมดเวลาแล้ว
+          var it = {date: date, p: m.p, rooms: m.room ? [m.room] : [], gid: m.gid || '', code: m.code, name: m.name}, id = date + '_' + (m.gid ? 'g_' + m.gid : roomId(m.room)) + '_' + m.p;
+          if (ok[id]) return;
+          jobs.push((m.gid ? db.collection('p_class').where('date', '==', date).where('group', '==', m.gid).get().then(function (q) { var f = false; q.forEach(function (x) { if (String(x.data().period) === m.p) f = true; }); return f; })
+            : db.doc('p_class/' + id).get().then(function (s) { return s.exists; })).then(function (f) { if (f) ok[id] = 1; else out.push(it); }));
+        });
+      }
+      return Promise.all(jobs).then(function () {
+        try { sessionStorage.setItem(key, JSON.stringify(ok)); } catch (e) { /* เต็ม/ปิดไว้ */ }
+        out.sort(function (a, b) { return b.date.localeCompare(a.date) || PERIODS.indexOf(a.p) - PERIODS.indexOf(b.p) || cmpTh(a.rooms[0] || '', b.rooms[0] || ''); });
+        // รวมห้องที่เรียนพร้อมกัน (วัน+คาบ+วิชาเดียวกัน) แล้วรวมคาบคู่ที่ติดกัน → แตะครั้งเดียวบันทึกได้เลย
+        var a1 = [], a2 = [];
+        out.forEach(function (x) { var y = x.gid || x.code === 'HR' ? null : a1.find(function (z) { return !z.gid && z.date === x.date && z.p === x.p && z.code === x.code; }); if (y) y.rooms.push(x.rooms[0]); else a1.push(Object.assign({}, x, {rooms: x.rooms.slice()})); });
+        a1.forEach(function (x) {
+          var y = a2.find(function (z) { return z.ps.length === 1 && z.date === x.date && z.gid === x.gid && z.code === x.code && z.rooms.join() === x.rooms.join() && PERIODS.indexOf(x.p) - PERIODS.indexOf(z.ps[0]) === 1; });
+          if (y) y.ps.push(x.p); else a2.push(Object.assign(x, {ps: [x.p]}));
+        });
+        return a2;
+      });
+    });
+  }
+  function showMissing() {
+    return findMissing().then(function (list) {
+      var box = $('tMiss'); st.miss = list || []; if (!box) return;
+      if (!list) { box.innerHTML = ''; return; } // ไม่มีคาบสอนในระบบ
+      if (!list.length) { box.innerHTML = '<div class="note ok">✅ <b>คาบค้างของฉัน:</b> ไม่มี · บันทึกครบทุกคาบใน ' + MISS_DAYS + ' วันล่าสุด</div>'; return; }
+      var n = list.reduce(function (t, x) { return t + x.ps.length * (x.rooms.length || 1); }, 0), last = '';
+      box.innerHTML = '<details class="card" style="border-color:#f6c9d5;background:#fffafb" open><summary style="cursor:pointer;font-weight:700;font-size:17px">⏰ คาบค้างของฉัน <span class="muted" style="font-size:13px;font-weight:400">(' + n + ' คาบ · ' + MISS_DAYS + ' วันล่าสุด)</span></summary>' +
+        '<div class="muted" style="margin:6px 0">คาบตามตารางที่ยังไม่มีการบันทึก · กด "บันทึก" ระบบจะเลือกวัน ห้อง และคาบให้</div>' +
+        list.map(function (x, i) {
+          var h = x.date === last ? '' : '<div style="margin:10px 0 2px;font-weight:600;font-size:13.5px">วัน' + DAYS[dow(x.date)] + 'ที่ ' + thDate(x.date) + (x.date === today() ? ' (วันนี้)' : '') + '</div>'; last = x.date;
+          return h + '<div class="stu"><span class="nm"><b>' + x.ps.map(pLabel).join(' + ') + ' · ' + esc(x.gid ? x.name : x.rooms.join(', ')) + '</b>' + (x.code && x.code !== 'HR' ? '<small>' + esc(x.gid ? x.code : x.code + ' ' + x.name) + '</small>' : '') + '</span><button type="button" class="btn sm pri" onclick="Teach.openMiss(' + i + ')">บันทึก</button></div>';
+        }).join('') + '</details>';
+    }).catch(function (e) { console.warn('missing', e); var b = $('tMiss'); if (b) b.innerHTML = '<div class="note warn">โหลดรายการคาบค้างไม่สำเร็จ · บันทึกคาบได้ตามปกติ</div>'; });
+  }
+  function openMiss(i) {
+    var x = st.miss[i]; if (!x) return;
+    st.date = x.date; $('tDate').value = x.date; $('tTerm').value = termFor(x.date); st.extra = [];
+    if (x.gid) { st.mode = 'group'; st.gid = x.gid; $('tGroup').value = x.gid; } else { st.mode = 'room'; st.room = x.rooms[0]; st.extra = x.rooms.slice(1); $('tRoom').value = st.room; }
+    mode(); refresh(x.ps.slice()); window.scrollTo(0, $('tChips').offsetTop - 80);
   }
   function mode() {
     if ($('tMode')) $('tMode').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.m === st.mode); });
@@ -489,9 +550,9 @@ var Teach = (function () {
     }
     $('tSave').disabled = true; loading(true, 'กำลังบันทึก…');
     if (hrInfo) batch.commit = (function (c) { return function () { return c.call(batch).then(function () { return TeachHR.saveArea(hrInfo); }); }; })(batch.commit);
-    batch.commit().then(function () { loading(false); toast(L() ? 'ส่งให้ครูยืนยันแล้ว ✓' : 'บันทึก ' + st.sel.map(pLabel).join(' + ') + ' เรียบร้อย ✓'); st.sel = []; refresh(); if (!L()) pending().then(drawPending); }).catch(function (e) { $('tSave').disabled = false; fail(e); });
+    batch.commit().then(function () { loading(false); toast(L() ? 'ส่งให้ครูยืนยันแล้ว ✓' : 'บันทึก ' + st.sel.map(pLabel).join(' + ') + ' เรียบร้อย ✓'); st.sel = []; refresh(); if (!L()) { pending().then(drawPending); showMissing(); } }).catch(function (e) { $('tSave').disabled = false; fail(e); });
   }
-  return {init: init, openLog: openLog, confirm: confirmLogs, confirmAll: function () { confirmLogs(st.pend.slice(0, 30).map(function (x, i) { return i; })); }, dismiss: function () { st.warnDismissed = true; var w = $('tWarn'); if (w) w.remove(); }};
+  return {init: init, openLog: openLog, openMiss: openMiss, confirm: confirmLogs, confirmAll: function () { confirmLogs(st.pend.slice(0, 30).map(function (x, i) { return i; })); }, dismiss: function () { st.warnDismissed = true; var w = $('tWarn'); if (w) w.remove(); }};
 })();
 
 // =====================================================================
